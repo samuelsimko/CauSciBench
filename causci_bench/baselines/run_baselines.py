@@ -23,6 +23,23 @@ from baselines.query_formats import ProgramOfThoughtsFormat, ReActFormat
 def process_single_query(query_data, args, worker_id):
     """Process a single query in a worker process."""
     try:
+        # Codex baseline is an agent-style baseline: it spawns the codex CLI
+        # which itself drives the LLM + code execution. Skip the regular
+        # chatbot/CodeRunner path entirely.
+        if args.api == "codex":
+            model = base.CodexBaseline(
+                model=args.model,
+                provider=args.codex_provider,
+                timeout=args.codex_timeout,
+            )
+            query = query_data["query"]
+            dataset_path = query_data["dataset_path"]
+            dataset_description = query_data["dataset_description"]
+            print(f"Worker {worker_id}: [codex] processing query: {query[:100]}...")
+            result = model.answer(query, dataset_path, dataset_description)
+            return {**query_data, "result": result,
+                    "worker_id": worker_id, "status": "success"}
+
         # Initialize chatbot for this worker
         if args.rpc_address:
             chatbot = base.RPCChatbot(args.rpc_address)
@@ -44,7 +61,7 @@ def process_single_query(query_data, args, worker_id):
                 raise ValueError(f"Invalid API: {args.api}")
 
         # Initialize the baseline with worker-specific ID
-        model = base.Baseline(chatbot, persistent=args.persistent, 
+        model = base.Baseline(chatbot, persistent=args.persistent,
                                              session_timeout=args.session_timeout, worker_id=worker_id)
 
         # Initialize persistent_mode first
@@ -270,7 +287,13 @@ if __name__ == "__main__":
     parser.add_argument("--data-type", type=str, default="qrdata",
                         choices=['qrdata', 'real', 'synthetic'], help="Type of data to process (qrdata, real, or synthetic)")
     parser.add_argument("--api", type=str, default="azure",
-        help="Type of API to use. Options: vertex, azure, test, local, openai, together. Choosing 'local' will use a local chatbot.")
+        help="Type of API to use. Options: vertex, azure, test, local, openai, together, codex. "
+             "Choosing 'local' will use a local chatbot. "
+             "Choosing 'codex' delegates the analysis to the codex CLI (talking to a local LM Studio / Ollama endpoint).")
+    parser.add_argument("--codex-provider", type=str, default="lmstudio",
+        help="Local provider for the codex baseline (lmstudio or ollama). Only used when --api codex.")
+    parser.add_argument("--codex-timeout", type=int, default=900,
+        help="Per-query timeout in seconds for the codex baseline.")
     parser.add_argument("--rpc-address", type=str, default=None,
         help="Address of the RPC server to connect to (will override the --api flag)")
     parser.add_argument("--veridical", action=argparse.BooleanOptionalAction, 

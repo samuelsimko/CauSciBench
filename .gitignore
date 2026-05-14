@@ -37,3 +37,7 @@ htmlcov/
 .idea/
 *.swp
 
+runs/
+causal_results.json
+data/qrdata/causal_results.json
+data/qrdata/causal_analysis.py
