@@ -41,3 +41,14 @@ runs/
 causal_results.json
 data/qrdata/causal_results.json
 data/qrdata/causal_analysis.py
+
+# Leftover artifacts from codex/cais runs
+causal_analysis.py
+results.json
+results.txt
+data/qrdata/derived_columns.json
+data/qrdata/ihdp_*_cleaned_*.csv
+data/qrdata/preprocessing_manifest.json
+
+# Locally cloned reference repo (not part of this branch)
+causal-agent/

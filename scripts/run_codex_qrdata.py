@@ -24,6 +24,8 @@ def main():
     ap.add_argument("--out-dir", default="/workspace/CauSciBench/runs/codex_qrdata_27b")
     ap.add_argument("--per-query-timeout", type=int, default=900)
     ap.add_argument("--isolate-network", action=argparse.BooleanOptionalAction, default=True)
+    ap.add_argument("--method-explanation", action=argparse.BooleanOptionalAction, default=False,
+                    help="Inject method_explanations.txt (CAIS decision-tree + library map) into the prompt")
     ap.add_argument("--ids", type=int, nargs="*", default=None,
                     help="Subset of query indices (default: all 39)")
     ap.add_argument("--skip-existing", action=argparse.BooleanOptionalAction, default=True)
@@ -42,6 +44,7 @@ def main():
         provider=args.provider,
         timeout=args.per_query_timeout,
         isolate_network=args.isolate_network,
+        include_method_explanation=args.method_explanation,
     )
 
     summary = []

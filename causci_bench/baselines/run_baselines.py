@@ -31,6 +31,7 @@ def process_single_query(query_data, args, worker_id):
                 model=args.model,
                 provider=args.codex_provider,
                 timeout=args.codex_timeout,
+                include_method_explanation=bool(args.method_explanation),
             )
             query = query_data["query"]
             dataset_path = query_data["dataset_path"]

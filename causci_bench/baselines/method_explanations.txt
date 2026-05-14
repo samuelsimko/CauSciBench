@@ -1,0 +1,202 @@
+============================================================
+CAUSAL-INFERENCE GUIDE — read carefully
+============================================================
+
+This is a reference. Use it to pick a method and to call the right
+library. Override the suggested mapping when YOUR judgement of the
+dataset says something else is more appropriate — but always justify
+your choice in `explanation_for_model_choice`.
+
+============================================================
+THE 4 RULES YOU MUST FOLLOW WHEN ANSWERING
+============================================================
+
+RULE 1 — Run code BEFORE writing the final JSON.
+  Always read the CSV, pick a method, write a python file, run it,
+  observe the printed effect and standard error. Only after you have
+  numbers from a real execution do you write the final JSON.
+
+RULE 2 — `causal_effect` in the JSON must be the EXACT NUMBER your
+         python regression / estimator printed.
+  Never use a placeholder, an example, a rounded display value, or a
+  re-typed number from prose. Copy the digits from the actual program
+  output. If you ran several specifications, pick the one that
+  corresponds to the method you report as primary (see RULE 4).
+
+RULE 3 — `regression_equation` must be filled in with the REAL fitted
+         coefficients, not symbolic placeholders.
+  Wrong:  "y = intercept + 0.4521*treatment + sum(coefficients*x_i)"
+  Right:  "y = 1.234 + 3.93*treatment + 0.12*x1 + ... + 0.08*x25"
+  If listing all 25 IHDP covariates is too long, just write
+  "y = 1.234 + 3.93*treatment + (25 covariates)".
+
+RULE 4 — `method` in the JSON must match the method whose number you
+         report as `causal_effect`. Pick ONE primary method.
+  If you also ran OLS as a cross-check but the identification strategy
+  is matching / IV / RDD / DiD, report the identification-strategy
+  result as primary — not the OLS cross-check.
+
+Use these canonical names so the scorer recognizes them:
+   "Linear regression with control variables"
+   "Difference-in-means"
+   "IPW (Inverse Probability Weighting)"
+   "Propensity Score Matching"
+   "Instrumental Variable (2SLS)"
+   "Regression Discontinuity Design"
+   "Difference-in-Differences"
+   "Frontdoor Adjustment"
+   "Backdoor Adjustment"
+
+============================================================
+HOW TO PICK A METHOD
+============================================================
+
+Read the dataset description and answer:
+
+  Q1.  Randomized trial? Signals: "randomized", "RCT", "random
+       assignment", "lottery".
+       IHDP-* are randomized. Trainee, drinking, wage, billboard,
+       hospital, classroom datasets are NOT.
+
+  Q2.  Panel structure?  Time column + treatment turns on at a
+       specific time for some units?
+
+  Q3.  Sharp cutoff in a continuous "running variable" beyond which
+       everyone is treated?  ("age >= 21", "score above C").
+
+  Q4.  Plausible instrument Z?  Affects treatment, not outcome
+       directly, independent of unobserved confounders.
+
+  Q5.  Plausible mediator M with T→M→Y, M not confounded?
+
+Suggested mapping:
+   RCT + covariates                        → Linear regression w/ controls
+   RCT + no covariates                     → Difference-in-means
+   Observational + panel + time variable   → Difference-in-Differences
+   Observational + running var + cutoff    → Regression Discontinuity
+   Observational + valid instrument        → Instrumental Variable (2SLS)
+   Observational + binary T + covariates   → Propensity Score Matching
+       (use IPW only if PS overlap is poor, < 0.1)
+   Observational + mediator                → Frontdoor Adjustment
+   Otherwise                               → Linear regression
+                                              (note confounding caveat)
+
+Prefer credible identification (DiD / RDD / IV / matching) over plain
+OLS regression when applicable.
+
+DO NOT use IPW on randomized data (IHDP). Treatment is already random
+— OLS-with-covariates is correct.
+
+============================================================
+HOW TO CALL EACH METHOD  (approved libs: pandas, numpy, scipy,
+sklearn, statsmodels, dowhy, rdd, linearmodels, econml)
+============================================================
+
+OLS / Linear regression / Difference-in-means
+------------------------------------------------
+  import statsmodels.formula.api as smf
+  m = smf.ols("y ~ treatment + x1 + x2 + ... + xN", data=df).fit()
+  # OR pure RCT difference-in-means:
+  m = smf.ols("y ~ treatment", data=df).fit()
+  print(m.params["treatment"], m.bse["treatment"])
+
+Difference-in-Differences
+------------------------------------------------
+  df["post"] = (df["year"] >= TREAT_YEAR).astype(int)
+  m = smf.ols("y ~ treatment*post + C(state)", data=df).fit()
+  print(m.params["treatment:post"], m.bse["treatment:post"])
+
+Regression Discontinuity
+------------------------------------------------
+  import rdd
+  bw = rdd.optimal_bandwidth(df["y"], df["running"], cut=CUTOFF)
+  data = rdd.truncated_data(df, "running", bw, cut=CUTOFF)
+  m = rdd.rdd(data, "running", "y", cut=CUTOFF).fit()
+  print(m.params["TREATED"], m.bse["TREATED"])
+  # Drop NaNs in y and running variable first.
+
+Instrumental Variable (2SLS)
+------------------------------------------------
+  from linearmodels.iv import IV2SLS
+  m = IV2SLS.from_formula(
+        "y ~ 1 + [treatment ~ instrument] + x1 + x2", data=df).fit()
+  print(m.params["treatment"], m.std_errors["treatment"])
+
+Propensity Score Matching
+------------------------------------------------
+  from sklearn.linear_model import LogisticRegression
+  from sklearn.neighbors  import NearestNeighbors
+  ps = LogisticRegression(max_iter=1000).fit(df[Xcols], df["treatment"])
+  df["ps"] = ps.predict_proba(df[Xcols])[:,1]
+  treated, control = df[df.treatment==1], df[df.treatment==0]
+  nn = NearestNeighbors(n_neighbors=1).fit(control[["ps"]])
+  _, idx = nn.kneighbors(treated[["ps"]])
+  matched = control.iloc[idx.flatten()].reset_index(drop=True)
+  effect = (treated["y"].values - matched["y"].values).mean()
+  # Bootstrap for SE if you have time.
+
+IPW (Inverse Probability Weighting)
+------------------------------------------------
+  from sklearn.linear_model import LogisticRegression
+  ps = LogisticRegression(max_iter=1000).fit(df[Xcols], df["treatment"]).predict_proba(df[Xcols])[:,1]
+  w = df["treatment"]/ps + (1-df["treatment"])/(1-ps)
+  m = smf.wls("y ~ treatment", data=df, weights=w).fit()
+  print(m.params["treatment"], m.bse["treatment"])
+
+Backdoor / Frontdoor via DoWhy
+------------------------------------------------
+  from dowhy import CausalModel
+  model = CausalModel(data=df, treatment="treatment", outcome="y",
+                      common_causes=Xcols)              # backdoor
+  estimand = model.identify_effect()
+  est = model.estimate_effect(estimand,
+            method_name="backdoor.linear_regression")
+  effect = est.value
+
+============================================================
+ROBUSTNESS CHECKS  (run 1–2 when there is time)
+============================================================
+
+Strengthen your answer with a quick robustness check. None of these
+change which number you report as `causal_effect` — they raise or
+lower your stated confidence in the explanation.
+
+  OLS         heteroskedasticity-robust SEs; drop one covariate at a
+              time and check stability.
+  PSM / IPW   vary caliper / weight trimming; check SMDs < 0.1; check
+              the estimate doesn't move much.
+  IV          first-stage F-statistic on the instrument (weak if F<10).
+  RDD         try cutoff ± 1 (placebo); halve/double the bandwidth;
+              quadratic running-variable specification.
+  DiD         plot pre-treatment trends; placebo treatment year.
+  DoWhy       model.refute_estimate(estimand, est,
+                  method_name="placebo_treatment_refuter")
+
+Summarize what you tried in `statistical_test_results` or
+`explanation_for_model_choice`.
+
+============================================================
+ASSUMPTIONS — state these honestly in your justification
+============================================================
+
+  OLS:        linearity, no unmeasured confounders (observational),
+              correct specification.
+  RCT/DiM:    random assignment, SUTVA.
+  DiD:        parallel trends, no anticipation, stable composition.
+  RDD:        no precise manipulation around cutoff, continuity of
+              E[Y|X] at the cutoff.
+  IV:         relevance, exclusion restriction, independence.
+  PSM / IPW:  conditional ignorability, sufficient overlap.
+  Frontdoor:  M on path T→M→Y, M unconfounded.
+
+============================================================
+RECAP — three things, in order
+============================================================
+
+  1. Pick a method using the dataset signals (Q1–Q5).
+  2. Run python code to compute the estimate. Print effect and SE.
+  3. Write the JSON. `causal_effect` = the exact number you printed.
+     `method` = the method that produced that number.
+     `regression_equation` = real fitted coefficients, not symbols.
+
+============================================================

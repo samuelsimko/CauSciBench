@@ -34,9 +34,12 @@ Do not add any text after the closing ``` of the JSON block.
 """
 
 
-def _build_prompt(query, dataset_path, dataset_description):
+def _build_prompt(query, dataset_path, dataset_description,
+                  include_method_explanation=False):
     fmt = CausalQueryFormat(query, dataset_path, dataset_description)
-    base = fmt.get_query_format()["pre"][0]
+    base = fmt.get_query_format(
+        include_method_explanation=include_method_explanation
+    )["pre"][0]
 
     base = base.replace(
         "The code you output will be executed, and you will receive the output. "
@@ -79,7 +82,8 @@ class CodexBaseline:
 
     def __init__(self, model="qwen-3.5-9b", provider="lmstudio",
                  codex_binary="codex", timeout=600, workdir=None,
-                 isolate_network=False, net_shim_path=None, **kwargs):
+                 isolate_network=False, net_shim_path=None,
+                 include_method_explanation=False, **kwargs):
         if shutil.which(codex_binary) is None:
             raise RuntimeError(
                 f"codex CLI '{codex_binary}' not found on PATH. "
@@ -93,6 +97,7 @@ class CodexBaseline:
         self.conversation_history = []
         self.isolate_network = isolate_network
         self.net_shim_path = net_shim_path or "/usr/local/lib/no_external_net.so"
+        self.include_method_explanation = include_method_explanation
         if self.isolate_network and not os.path.exists(self.net_shim_path):
             raise RuntimeError(
                 f"Network-isolation shim not found at {self.net_shim_path}. "
@@ -114,7 +119,10 @@ class CodexBaseline:
 
     def answer(self, query, dataset_path, dataset_description="",
                qf=None, post_steps=False):
-        prompt = _build_prompt(query, dataset_path, dataset_description)
+        prompt = _build_prompt(
+            query, dataset_path, dataset_description,
+            include_method_explanation=self.include_method_explanation,
+        )
 
         workdir = self.workdir or tempfile.mkdtemp(prefix="codex_baseline_")
         Path(workdir).mkdir(parents=True, exist_ok=True)
