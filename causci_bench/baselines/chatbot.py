@@ -314,6 +314,67 @@ class OpenAIAPIChatbot(Chatbot):
         return completion.choices[0].message.content
 
 
+class LMStudioChatbot(Chatbot):
+    """A conversational chatbot that talks to a local LM Studio server.
+
+    LM Studio exposes an OpenAI-compatible Chat Completions endpoint at
+    http://localhost:1234/v1 by default. Auth is unused (any non-empty
+    key works), so this class is essentially OpenAIAPIChatbot pointed
+    at loopback. max_tokens is exposed because reasoning models loaded
+    in LM Studio (Qwen3.5-*, etc.) consume tokens for chain-of-thought
+    before producing the visible response.
+    """
+
+    def __init__(self, model, persistent_mode=False,
+                 base_url="http://localhost:1234/v1",
+                 max_tokens=8192, api_key="lm-studio"):
+        self.model = model
+        self.conversation_history = []
+        self.persistent_mode = persistent_mode
+        self.max_tokens = max_tokens
+        self.client = OpenAI(
+            api_key=os.getenv("LMSTUDIO_API_KEY", api_key),
+            base_url=os.getenv("LMSTUDIO_BASE_URL", base_url),
+        )
+
+    def ask(self, query):
+        self.conversation_history.append({"role": "user", "content": query})
+
+        system_content = "You are a helpful assistant."
+        if self.persistent_mode:
+            system_content += (" You have access to a persistent Python environment "
+                "where variables and loaded libraries remain available between code "
+                "executions. You can write and execute code incrementally, inspect "
+                "intermediate results, and build upon previous computations.")
+
+        if not self.conversation_history[:-1]:
+            messages = [
+                {"role": "system", "content": system_content},
+                {"role": "user", "content": query},
+            ]
+        else:
+            messages = [{"role": "system", "content": system_content}] + self.conversation_history
+
+        completion = completions_with_backoff(
+            client=self.client,
+            model=self.model,
+            messages=messages,
+            max_tokens=self.max_tokens,
+            temperature=0,
+        )
+        msg = completion.choices[0].message
+        # Reasoning models (Qwen3.5) sometimes return empty content with reasoning_content set;
+        # if so, fall back to reasoning so downstream code-extraction still works.
+        content = (msg.content or "")
+        if not content.strip():
+            content = getattr(msg, "reasoning_content", "") or ""
+        # Replace the trailing user echo (history was already appended above)
+        # with the user message + assistant response.
+        self.conversation_history[-1] = {"role": "user", "content": query}
+        self.conversation_history.append({"role": "assistant", "content": content})
+        return content
+
+
 class RPCChatbot(Chatbot):
     """A conversational chatbot that uses an XML-RPC server"""
 

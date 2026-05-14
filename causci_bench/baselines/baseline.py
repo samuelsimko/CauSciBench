@@ -33,11 +33,15 @@ def find_code(reply, language="python"):
 class Baseline:
     """A conversational chatbot that has access to a dataset"""
 
-    def __init__(self, chatbot: Chatbot, safe_exec=True, persistent=False, 
-                 session_timeout=3600, max_retries=3, worker_id=None) -> None:
+    def __init__(self, chatbot: Chatbot, safe_exec=True, persistent=False,
+                 session_timeout=3600, max_retries=3, worker_id=None,
+                 code_runner=None) -> None:
         self.chatbot = chatbot
-        self.code_runner = CodeRunner(safe_exec=safe_exec, persistent=persistent, 
-                                      session_timeout=session_timeout, worker_id=worker_id)
+        if code_runner is None:
+            self.code_runner = CodeRunner(safe_exec=safe_exec, persistent=persistent,
+                                          session_timeout=session_timeout, worker_id=worker_id)
+        else:
+            self.code_runner = code_runner
         self.max_retries = max_retries
         self.persistent = persistent
 

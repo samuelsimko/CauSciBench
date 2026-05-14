@@ -55,14 +55,29 @@ def process_single_query(query_data, args, worker_id):
                 chatbot = base.OpenAIAPIChatbot(model=args.model, persistent_mode=args.persistent)
             elif args.api == "together":
                 chatbot = base.TogetherAPIChatbot(model=args.model, persistent_mode=args.persistent)
+            elif args.api == "lmstudio":
+                chatbot = base.LMStudioChatbot(model=args.model, persistent_mode=args.persistent)
             elif args.api == "local":
                 raise NotImplementedError("Local chatbot is not implemented yet.")
             else:
                 raise ValueError(f"Invalid API: {args.api}")
 
-        # Initialize the baseline with worker-specific ID
-        model = base.Baseline(chatbot, persistent=args.persistent,
-                                             session_timeout=args.session_timeout, worker_id=worker_id)
+        # Initialize the baseline with worker-specific ID. If --local-exec, use the
+        # subprocess-based code runner (no Docker daemon required).
+        if args.local_exec:
+            runner = base.LocalCodeRunner(
+                persistent=args.persistent,
+                session_timeout=args.session_timeout,
+                worker_id=worker_id,
+                isolate_network=args.isolate_network,
+            )
+            model = base.Baseline(chatbot, persistent=args.persistent,
+                                  session_timeout=args.session_timeout,
+                                  worker_id=worker_id, code_runner=runner)
+        else:
+            model = base.Baseline(chatbot, persistent=args.persistent,
+                                  session_timeout=args.session_timeout,
+                                  worker_id=worker_id)
 
         # Initialize persistent_mode first
         persistent_mode = args.persistent
@@ -177,7 +192,8 @@ def collect_results_with_progress(pool_results, total_queries):
 def main(args):
     queries_path = args.queries
     root = Path(__file__).resolve().parent
-    data_root = root.parent / "data"
+    # __file__ is causci_bench/baselines/run_baselines.py — repo root is two .parent
+    data_root = root.parent.parent / "data"
 
 
     # Determine the base path for datasets
@@ -294,6 +310,10 @@ if __name__ == "__main__":
         help="Local provider for the codex baseline (lmstudio or ollama). Only used when --api codex.")
     parser.add_argument("--codex-timeout", type=int, default=900,
         help="Per-query timeout in seconds for the codex baseline.")
+    parser.add_argument("--local-exec", action=argparse.BooleanOptionalAction, default=False,
+        help="Use a subprocess-based code runner instead of Docker (no Docker daemon required).")
+    parser.add_argument("--isolate-network", action=argparse.BooleanOptionalAction, default=True,
+        help="With --local-exec: LD_PRELOAD the connect() shim so the model can only reach localhost (no internet).")
     parser.add_argument("--rpc-address", type=str, default=None,
         help="Address of the RPC server to connect to (will override the --api flag)")
     parser.add_argument("--veridical", action=argparse.BooleanOptionalAction, 
